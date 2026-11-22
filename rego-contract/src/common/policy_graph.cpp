@@ -35,6 +35,9 @@
 // an output rule.
 static const std::string COMPONENT_PACKAGE("data.pf.components.");
 
+// The output and input type of a decision: { allow, parameters }.
+static const char DECISION[] = "Decision";
+
 // -----------------------------------------------------------------
 // The graph is checked by the validator combinator before it is stored, so the code
 // below reads it with parson directly (json_object_get_*, which, unlike the dotted
@@ -192,10 +195,10 @@ bool ww::rego::policy_graph::validate_graph(
 // -----------------------------------------------------------------
 // compute_alternatives
 //   A bundle is a set of (role, credential type). A presented input needs its own
-//   type; a node input needs what its producer needs; accept_presented offers both.
-//   A node needs one bundle from each of its inputs, and the capability one from each
-//   node it requires and the type of each of its parameters. Bundles that include
-//   another are dropped, and more than 64 alternatives anywhere is refused.
+//   type; a node input needs what its producer needs; accept_presented offers both; an
+//   input of decisions needs what every node it reads needs. A node needs one bundle
+//   from each of its inputs, and the capability those of its decision's node. Bundles
+//   that include another are dropped, and more than 64 alternatives anywhere is refused.
 // -----------------------------------------------------------------
 typedef std::set<std::pair<std::string, std::string>> Bundle;
 typedef std::vector<Bundle> Bundles;
@@ -269,22 +272,38 @@ static bool node_alternatives(
     for (const std::string &name : names)
     {
         const JSON_Object *spec = json_object_get_object(specs, name.c_str());
-        const Bundle own = {{json_object_get_string(spec, "role"), json_object_get_string(spec, "type")}};
         const JSON_Object *source = json_object_get_object(inputs, name.c_str());
+        const char *from = json_object_get_string(source, "from");
 
         Bundles options;
-        if (strcmp(json_object_get_string(source, "from"), "presented") == 0)
+        if (strcmp(from, "nodes") == 0)
         {
-            options = {own};
+            options = {Bundle()};
+            const JSON_Array *read = json_object_get_array(source, "nodes");
+            for (size_t r = 0; r < json_array_get_count(read); r++)
+            {
+                Bundles needs;
+                if (!node_alternatives(nodes, interfaces, json_array_get_string(read, r), memo, needs, error_msg) ||
+                    !product(options, needs, options, error_msg))
+                    return false;
+            }
         }
         else
         {
-            if (!node_alternatives(nodes, interfaces, json_object_get_string(source, "node"), memo, options, error_msg))
-                return false;
-            if (json_object_get_boolean(source, "accept_presented") == 1)
+            const Bundle own = {{json_object_get_string(spec, "role"), json_object_get_string(spec, "type")}};
+            if (strcmp(from, "presented") == 0)
             {
-                options.push_back(own);
-                options = minimal(options);
+                options = {own};
+            }
+            else
+            {
+                if (!node_alternatives(nodes, interfaces, json_object_get_string(source, "node"), memo, options, error_msg))
+                    return false;
+                if (json_object_get_boolean(source, "accept_presented") == 1)
+                {
+                    options.push_back(own);
+                    options = minimal(options);
+                }
             }
         }
         if (!product(alts, options, alts, error_msg))
@@ -304,25 +323,11 @@ bool ww::rego::policy_graph::compute_alternatives(
 {
     const JSON_Object *nodes = json_object_get_object(as_object(graph), "nodes");
     const JSON_Object *capability = json_object_get_object(as_object(graph), "capability");
-    const JSON_Array *required_nodes = json_object_get_array(capability, "requires");
-    const JSON_Object *parameters = json_object_get_object(capability, "parameters");
 
     std::map<std::string, Bundles> memo;
-    Bundles bundles = {Bundle()};
-    for (size_t r = 0; r < json_array_get_count(required_nodes); r++)
-    {
-        Bundles required;
-        if (!node_alternatives(nodes, as_object(interfaces), json_array_get_string(required_nodes, r), memo, required, error_msg) ||
-            !product(bundles, required, bundles, error_msg))
-            return false;
-    }
-    for (size_t p = 0; p < json_object_get_count(parameters); p++)
-    {
-        const JSON_Object *spec = json_object_get_object(parameters, json_object_get_name(parameters, p));
-        const Bundle own = {{json_object_get_string(spec, "role"), json_object_get_string(spec, "type")}};
-        if (!product(bundles, {own}, bundles, error_msg))
-            return false;
-    }
+    Bundles bundles;
+    if (!node_alternatives(nodes, as_object(interfaces), json_object_get_string(capability, "decision"), memo, bundles, error_msg))
+        return false;
 
     // smallest first; minimal() keeps bundles of one size in their own order
     Bundles ordered;
@@ -424,6 +429,27 @@ static bool nonempty_string(const JSON_Object *object, const char *key)
     return value != nullptr && value[0] != '\0';
 }
 
+// The key checks a component returns: each a credential bound to one of its inputs that it
+// checks against a key it supplies, the key, and the key's type.
+static bool well_formed_key_checks(const JSON_Array *checks, const std::set<int> &key_bound)
+{
+    if (checks == nullptr)
+        return false;
+    for (size_t i = 0; i < json_array_get_count(checks); i++)
+    {
+        const JSON_Object *check = json_array_get_object(checks, i);
+        int index;
+        if (!exactly_keys(check, {"index", "key", "key_type"}) ||
+            !integral_index(json_object_get_value(check, "index"), index) || key_bound.count(index) == 0 ||
+            !nonempty_string(check, "key"))
+            return false;
+        const char *key_type = json_object_get_string(check, "key_type");
+        if (key_type == nullptr || (strcmp(key_type, "ec") != 0 && strcmp(key_type, "rsa") != 0))
+            return false;
+    }
+    return true;
+}
+
 // A component's output credential: of the component's output type, about a subject,
 // with claims, resting only on evidence the node was given; with a key check for each
 // credential it checked against a key it supplies.
@@ -460,30 +486,47 @@ static bool well_formed(
             return false;
     }
 
+    return !returns_key_checks || well_formed_key_checks(json_object_get_array(credential, "key_checks"), key_bound);
+}
+
+// A component's decision: whether it allows, and for each parameter it names the values it
+// admits, at least one of each when it allows; the subjects it admits are DIDs. With a key
+// check for each credential it checked against a key it supplies.
+static bool well_formed_decision(const JSON_Value *value, bool returns_key_checks, const std::set<int> &key_bound)
+{
+    const JSON_Object *decision = json_value_get_object(value);
+    std::set<std::string> keys = {"allow", "parameters"};
     if (returns_key_checks)
+        keys.insert("key_checks");
+    if (!exactly_keys(decision, keys))
+        return false;
+
+    const int allow = json_object_get_boolean(decision, "allow");
+    const JSON_Object *parameters = json_object_get_object(decision, "parameters");
+    if (allow == -1 || parameters == nullptr)
+        return false;
+    for (size_t p = 0; p < json_object_get_count(parameters); p++)
     {
-        const JSON_Array *checks = json_object_get_array(credential, "key_checks");
-        if (checks == nullptr)
+        const char *name = json_object_get_name(parameters, p);
+        const JSON_Array *values = json_object_get_array(parameters, name);
+        if (values == nullptr || (allow == 1 && json_array_get_count(values) == 0))
             return false;
-        for (size_t i = 0; i < json_array_get_count(checks); i++)
+        if (strcmp(name, "subject") != 0)
+            continue;
+        for (size_t v = 0; v < json_array_get_count(values); v++)
         {
-            const JSON_Object *check = json_array_get_object(checks, i);
-            int index;
-            if (!exactly_keys(check, {"index", "key", "key_type"}) ||
-                !integral_index(json_object_get_value(check, "index"), index) || key_bound.count(index) == 0 ||
-                !nonempty_string(check, "key"))
-                return false;
-            const char *key_type = json_object_get_string(check, "key_type");
-            if (key_type == nullptr || (strcmp(key_type, "ec") != 0 && strcmp(key_type, "rsa") != 0))
+            const char *subject = json_array_get_string(values, v);
+            if (subject == nullptr || subject[0] == '\0')
                 return false;
         }
     }
-    return true;
+    return !returns_key_checks || well_formed_key_checks(json_object_get_array(decision, "key_checks"), key_bound);
 }
 
-// The inputs of a node, from the plan: presented credentials by index, and the outputs
-// of the nodes it reads. allowed collects the evidence the node may cite, key_bound the
-// credentials it must check against a key it supplies.
+// The inputs of a node, from the plan: presented credentials by index, the output of a
+// node it reads, and the decisions of the nodes an input of decisions reads, in their
+// order. allowed collects the evidence the node may cite, key_bound the credentials it
+// must check against a key it supplies.
 static bool node_inputs(
     const char *node_id,
     const JSON_Object *specs,
@@ -503,7 +546,15 @@ static bool node_inputs(
 
         JSON_Value *input_value = json_value_init_array();
         JSON_Array *input = json_value_get_array(input_value);
-        if (strcmp(json_object_get_string(entry, "from"), "presented") == 0)
+        const char *from = json_object_get_string(entry, "from");
+        if (strcmp(from, "nodes") == 0)
+        {
+            const JSON_Array *read = json_object_get_array(entry, "nodes");
+            for (size_t k = 0; k < json_array_get_count(read); k++)
+                json_array_append_value(
+                    input, json_value_deep_copy(json_object_get_value(produced, json_array_get_string(read, k))));
+        }
+        else if (strcmp(from, "presented") == 0)
         {
             const JSON_Array *indices = json_object_get_array(entry, "indices");
             for (size_t k = 0; k < json_array_get_count(indices); k++)
@@ -547,7 +598,7 @@ static bool node_inputs(
 }
 
 // Run one node in its own engine over { inputs, policy_data, request } and keep what it
-// returns in produced, under the node's id.
+// returns in produced, under the node's id: a list of credentials, or one decision.
 static bool run_node(
     const char *node_id,
     const JSON_Object *nodes,
@@ -609,10 +660,18 @@ static bool run_node(
         return false;
 
     JSON_Value *output = json_parse_string(output_json.c_str());
-    const JSON_Array *creds = json_value_get_array(output);
-    bool ok = creds != nullptr && json_array_get_count(creds) <= REGO_GRAPH_MAX_CREDENTIALS;
-    for (size_t k = 0; ok && k < json_array_get_count(creds); k++)
-        ok = well_formed(json_array_get_value(creds, k), iface, returns_key_checks, allowed, key_bound);
+    bool ok;
+    if (strcmp(json_object_get_string(iface, "output"), DECISION) == 0)
+    {
+        ok = well_formed_decision(output, returns_key_checks, key_bound);
+    }
+    else
+    {
+        const JSON_Array *creds = json_value_get_array(output);
+        ok = creds != nullptr && json_array_get_count(creds) <= REGO_GRAPH_MAX_CREDENTIALS;
+        for (size_t k = 0; ok && k < json_array_get_count(creds); k++)
+            ok = well_formed(json_array_get_value(creds, k), iface, returns_key_checks, allowed, key_bound);
+    }
     if (!ok)
     {
         json_value_free(output);
@@ -663,11 +722,44 @@ bool ww::rego::policy_graph::run_graph(
 // -----------------------------------------------------------------
 // decide
 // -----------------------------------------------------------------
+
+// The node a denial names: from the node whose decision denies, the first node it read a
+// denying decision from, inputs by name, for as long as there is one. The graph has no
+// cycle, so the walk ends.
+static std::string denying_node(const JSON_Object *bindings, const JSON_Object *outputs, const std::string &start)
+{
+    std::string at(start);
+    for (;;)
+    {
+        const JSON_Object *slots = json_object_get_object(bindings, at.c_str());
+        std::vector<std::string> names = keys_of(slots);
+        std::sort(names.begin(), names.end());
+        std::string next;
+        for (const std::string &name : names)
+        {
+            const JSON_Object *entry = json_object_get_object(slots, name.c_str());
+            if (strcmp(json_object_get_string(entry, "from"), "nodes") != 0)
+                continue;
+            const JSON_Array *read = json_object_get_array(entry, "nodes");
+            for (size_t k = 0; next.empty() && k < json_array_get_count(read); k++)
+            {
+                const char *node_id = json_array_get_string(read, k);
+                if (json_object_get_boolean(json_object_get_object(outputs, node_id), "allow") == 0)
+                    next = node_id;
+            }
+            if (!next.empty())
+                break;
+        }
+        if (next.empty())
+            return at;
+        at = next;
+    }
+}
+
 bool ww::rego::policy_graph::decide(
     const ww::value::Object &graph,
     const ww::value::Object &plan,
     const ww::value::Object &outputs,
-    const std::vector<ww::value::Object> &views,
     const ww::value::Object &request,
     bool &allowed,
     std::string &subject,
@@ -676,74 +768,57 @@ bool ww::rego::policy_graph::decide(
     std::string &error_msg)
 {
     const JSON_Object *capability = json_object_get_object(as_object(graph), "capability");
-    const JSON_Array *required_nodes = json_object_get_array(capability, "requires");
+    const char *decision_node = json_object_get_string(capability, "decision");
+    const JSON_Object *decision = json_object_get_object(as_object(outputs), decision_node);
     allowed = false;
 
-    // every node the capability requires produced a credential, all of them about one subject
-    std::string about;
-    for (size_t r = 0; r < json_array_get_count(required_nodes); r++)
+    // the capability's decision allows, about one subject
+    if (json_object_get_boolean(decision, "allow") != 1)
     {
-        const char *node_id = json_array_get_string(required_nodes, r);
-        const JSON_Array *creds = json_object_get_array(as_object(outputs), node_id);
-        if (json_array_get_count(creds) == 0)
-        {
-            reason.assign(std::string("node ") + node_id + " produced no credential");
-            return true;
-        }
-        for (size_t k = 0; k < json_array_get_count(creds); k++)
-        {
-            const std::string this_one(json_object_get_string(json_array_get_object(creds, k), "subject"));
-            if (about.empty())
-            {
-                about = this_one;
-            }
-            else if (this_one != about)
-            {
-                reason.assign("the nodes the capability requires are about different subjects");
-                return true;
-            }
-        }
+        reason.assign("node " + denying_node(json_object_get_object(as_object(plan), "bindings"), as_object(outputs),
+                                             decision_node) + " denies");
+        return true;
+    }
+    const JSON_Object *admitted = json_object_get_object(decision, "parameters");
+    const JSON_Array *subjects = json_object_get_array(admitted, "subject");
+    if (subjects == nullptr)
+    {
+        reason.assign("the decision names no subject");
+        return true;
+    }
+    if (json_array_get_count(subjects) != 1)
+    {
+        reason.assign("the decision admits more than one subject");
+        return true;
     }
 
-    // each parameter is what the request names, the claim of a presented credential about
-    // that subject
-    const JSON_Object *specs = json_object_get_object(capability, "parameters");
-    const JSON_Object *candidates = json_object_get_object(as_object(plan), "parameters");
+    // each parameter is what the request names, one of the values the decision admits for it
+    const JSON_Array *names = json_object_get_array(capability, "parameters");
     JSON_Value *parameters_value = json_value_init_object();
-    for (size_t p = 0; p < json_object_get_count(specs); p++)
+    for (size_t p = 0; p < json_array_get_count(names); p++)
     {
-        const char *name = json_object_get_name(specs, p);
-        const JSON_Object *spec = json_object_get_object(specs, name);
-        const char *claim = json_object_get_string(spec, "claim");
+        const char *name = json_array_get_string(names, p);
+        const JSON_Array *values = json_object_get_array(admitted, name);
         const JSON_Value *requested = json_object_get_value(as_object(request), name);
+        if (values == nullptr)
+        {
+            json_value_free(parameters_value);
+            reason.assign(std::string("the decision names no ") + name);
+            return true;
+        }
         if (requested == nullptr)
         {
             json_value_free(parameters_value);
             reason.assign(std::string("the request names no ") + name);
             return true;
         }
-
         bool found = false;
-        const JSON_Array *indices = json_object_get_array(candidates, name);
-        for (size_t k = 0; !found && k < json_array_get_count(indices); k++)
-        {
-            int index;
-            if (!integral_index(json_array_get_value(indices, k), index) || (size_t)index >= views.size())
-            {
-                json_value_free(parameters_value);
-                error_msg.assign("unexpected error, the plan names an unknown credential");
-                return false;
-            }
-            const JSON_Object *view = as_object(views[index]);
-            const JSON_Value *value = json_object_get_value(json_object_get_object(view, "claims"), claim);
-            found = about == json_object_get_string(view, "subject") && value != nullptr &&
-                json_value_equals(value, requested) == 1;
-        }
+        for (size_t k = 0; !found && k < json_array_get_count(values); k++)
+            found = json_value_equals(json_array_get_value(values, k), requested) == 1;
         if (!found)
         {
             json_value_free(parameters_value);
-            reason.assign(std::string("no ") + json_object_get_string(spec, "type") + " about the subject has the " +
-                          claim + " the request names for " + name);
+            reason.assign(std::string("the decision does not admit the ") + name + " the request names");
             return true;
         }
         json_object_set_value(json_value_get_object(parameters_value), name, json_value_deep_copy(requested));
@@ -759,7 +834,7 @@ bool ww::rego::policy_graph::decide(
         error_msg.assign("unexpected error, failed to build the operation");
         return false;
     }
-    subject = about;
+    subject = json_array_get_string(subjects, 0);
     allowed = true;
     return true;
 }

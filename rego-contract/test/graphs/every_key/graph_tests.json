@@ -1,0 +1,54 @@
+{
+  "registry": {
+    "membership": ["did:example:members"],
+    "public_key": ["did:example:keys"]
+  },
+  "request": {"channel_key": "KEY-1"},
+  "policy_data": {
+    "member": {"allowedInstitutions": ["Hyperledger", "Intel"]},
+    "keys": {},
+    "allow_if_all": {}
+  },
+  "credentials": {
+    "membership": {"type": "membership", "issuer": "did:example:members", "signer": "did:example:members",
+                   "subject": "did:example:applicant", "claims": {"institution": "Hyperledger"}},
+    "key": {"type": "public_key", "issuer": "did:example:keys", "signer": "did:example:keys",
+            "subject": "did:example:applicant", "claims": {"key": "KEY-1"}},
+    "other_key": {"type": "public_key", "issuer": "did:example:keys", "signer": "did:example:keys",
+                  "subject": "did:example:applicant", "claims": {"key": "KEY-2"}},
+    "colleague_membership": {"type": "membership", "issuer": "did:example:members", "signer": "did:example:members",
+                             "subject": "did:example:colleague", "claims": {"institution": "Intel"}},
+    "colleague_key": {"type": "public_key", "issuer": "did:example:keys", "signer": "did:example:keys",
+                      "subject": "did:example:colleague", "claims": {"key": "KEY-3"}}
+  },
+  "tests": [
+    {
+      "name": "allow: the decision admits the key the request names",
+      "present": {"applicant": ["membership", "key"]},
+      "change": {},
+      "expect": {"decision": true, "subject": "did:example:applicant",
+                 "operation": {"name": "do_download", "parameters": {"channel_key": "KEY-1"}},
+                 "verified": ["membership", "key"]}
+    },
+    {
+      "name": "allow: the decision admits two keys, the request names one",
+      "present": {"applicant": ["membership", "other_key", "key"]},
+      "change": {},
+      "expect": {"decision": true, "subject": "did:example:applicant",
+                 "operation": {"name": "do_download", "parameters": {"channel_key": "KEY-1"}},
+                 "verified": ["membership", "other_key", "key"]}
+    },
+    {
+      "name": "deny: the decision does not admit the key the request names",
+      "present": {"applicant": ["membership", "other_key"]},
+      "change": {},
+      "expect": {"decision": false, "reason": "the decision does not admit the channel_key the request names"}
+    },
+    {
+      "name": "deny: the decision admits two subjects",
+      "present": {"applicant": ["membership", "colleague_membership", "key", "colleague_key"]},
+      "change": {},
+      "expect": {"decision": false, "reason": "the decision admits more than one subject"}
+    }
+  ]
+}

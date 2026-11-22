@@ -4,7 +4,9 @@
     python policy_graph_test.py <graph.json> <components folder> <graph_tests.json>
     python cleanup.py
 
-The components folder holds <id>/component.rego; ../graphs/download/ has all three. The tests
+The components folder holds <id>/component.rego; ../graphs/download/ has all three, and
+../graphs/every_key/ and ../graphs/no_key/ a graph and its tests, whose components are in
+../graphs/download/components/. The tests
 name their credentials once and build each test from them (policy_fabric's cards use the same
 format):
 
@@ -17,8 +19,8 @@ format):
         {"name": "...",
          "present": {<role>: [<credential name>, ...]},
          "change":  {<credential name>: <JSON merge patch>},       {} for none
-         "expect":  {"decision": true, "subject", "operation", "evidence", "verified"}
-                 or {"decision": false, "missing": [{"node", "input"} or {"parameter"}]}
+         "expect":  {"decision": true, "subject", "operation", "verified"}
+                 or {"decision": false, "missing": [{"node", "input"}]}
                  or {"decision": false, "reason": "<why>"}}
       ]
     }
@@ -31,10 +33,10 @@ PEM wherever the tests use it. The names of the issuers and keys are replaced by
 DIDs and PEMs throughout: subjects, claims, policy data, request, expectations and the
 graph's trusted_issuers lists. Each node's policy_data in the graph file is replaced by the
 tests' policy_data. The contract must reach the decision the test expects: an allow must
-issue the expected operation about the expected subject (evidence and verified, which name the
-credentials the decision rested on, are not visible on-chain), a denial for a missing input or
-parameter must name one of those the test expects missing (the contract's error names the
-first it finds), and any other denial's error must contain the expected reason.
+issue the expected operation about the expected subject (verified, which names the credentials
+the contract checked, is not visible on-chain), a denial for a missing input must name one of
+those the test expects missing (the contract's error names the first it finds), and any other
+denial's error must contain the expected reason.
 """
 
 import base64
@@ -215,10 +217,7 @@ def presentation(graph_test, number):
 
 
 def needs(missing):
-    """How the contract's error starts for an input or a parameter of the capability with
-    nothing to take."""
-    if "parameter" in missing:
-        return f"capability parameter {missing['parameter']} needs a "
+    """How the contract's error starts for an input with nothing to take."""
     return f"node {missing['node']} input {missing['input']} needs a "
 
 

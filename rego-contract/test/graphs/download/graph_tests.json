@@ -5,7 +5,9 @@
   },
   "request": {"channel_key": "KEY-1"},
   "policy_data": {
-    "member": {"allowedInstitutions": ["Hyperledger", "Intel"]}
+    "member": {"allowedInstitutions": ["Hyperledger", "Intel"]},
+    "channel_key": {},
+    "allow_if_all": {}
   },
   "credentials": {
     "membership": {"type": "membership", "issuer": "did:example:members", "signer": "did:example:members",
@@ -22,37 +24,37 @@
       "change": {},
       "expect": {"decision": true, "subject": "did:example:applicant",
                  "operation": {"name": "do_download", "parameters": {"channel_key": "KEY-1"}},
-                 "evidence": ["membership", "key"], "verified": ["membership", "key"]}
+                 "verified": ["membership", "key"]}
     },
     {
       "name": "deny: an institution the owner does not allow",
       "present": {"applicant": ["membership", "key"]},
       "change": {"membership": {"claims": {"institution": "Elsewhere"}}},
-      "expect": {"decision": false, "reason": "node member produced no credential"}
+      "expect": {"decision": false, "reason": "node member denies"}
     },
     {
       "name": "deny: a key other than the requested one",
       "present": {"applicant": ["membership", "other_key"]},
       "change": {},
-      "expect": {"decision": false, "reason": "no public_key about the subject has the key the request names for channel_key"}
+      "expect": {"decision": false, "reason": "node channel_key denies"}
     },
     {
-      "name": "deny: the key of someone else",
+      "name": "deny: the key of someone else, so the decisions admit no subject in common",
       "present": {"applicant": ["membership", "key"]},
       "change": {"key": {"subject": "did:example:someone-else"}},
-      "expect": {"decision": false, "reason": "no public_key about the subject has the key the request names for channel_key"}
+      "expect": {"decision": false, "reason": "node allow_if_all denies"}
     },
     {
       "name": "deny: no key presented",
       "present": {"applicant": ["membership"]},
       "change": {},
-      "expect": {"decision": false, "missing": [{"parameter": "channel_key"}]}
+      "expect": {"decision": false, "missing": [{"node": "channel_key", "input": "key"}]}
     },
     {
       "name": "deny: a key from an issuer the contract does not trust",
       "present": {"applicant": ["membership", "key"]},
       "change": {"key": {"issuer": "did:example:elsewhere", "signer": "did:example:elsewhere"}},
-      "expect": {"decision": false, "missing": [{"parameter": "channel_key"}]}
+      "expect": {"decision": false, "missing": [{"node": "channel_key", "input": "key"}]}
     },
     {
       "name": "deny: a membership from an issuer the contract does not trust",
@@ -72,7 +74,7 @@
       "change": {},
       "expect": {"decision": true, "subject": "did:example:applicant",
                  "operation": {"name": "do_download", "parameters": {"channel_key": "KEY-1"}},
-                 "evidence": ["membership", "key"], "verified": ["membership", "other_key", "key"]}
+                 "verified": ["membership", "other_key", "key"]}
     }
   ]
 }

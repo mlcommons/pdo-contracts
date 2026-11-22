@@ -1,0 +1,21 @@
+{
+  "registry": {
+    "membership": ["did:example:members"]
+  },
+  "request": {"channel_key": "KEY-1"},
+  "policy_data": {
+    "member": {"allowedInstitutions": ["Hyperledger", "Intel"]}
+  },
+  "credentials": {
+    "membership": {"type": "membership", "issuer": "did:example:members", "signer": "did:example:members",
+                   "subject": "did:example:applicant", "claims": {"institution": "Hyperledger"}}
+  },
+  "tests": [
+    {
+      "name": "deny: the decision names no channel_key",
+      "present": {"applicant": ["membership"]},
+      "change": {},
+      "expect": {"decision": false, "reason": "the decision names no channel_key"}
+    }
+  ]
+}

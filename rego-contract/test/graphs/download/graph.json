@@ -1,17 +1,23 @@
 {
-  "version": 3,
+  "version": 4,
   "name": "Membership download",
   "nodes": {
     "member": {
       "component": "member",
       "inputs": {"membership": {"from": "presented"}},
       "policy_data": {"allowedInstitutions": ["Hyperledger", "Intel"]}
+    },
+    "channel_key": {
+      "component": "channel_key",
+      "inputs": {"key": {"from": "presented"}},
+      "policy_data": {}
+    },
+    "allow_if_all": {
+      "component": "allow_if_all",
+      "inputs": {"decisions": {"from": "nodes", "nodes": ["member", "channel_key"]}},
+      "policy_data": {}
     }
   },
-  "capability": {
-    "operation": "do_download",
-    "requires": ["member"],
-    "parameters": {"channel_key": {"type": "public_key", "role": "applicant", "claim": "key"}}
-  },
+  "capability": {"operation": "do_download", "decision": "allow_if_all", "parameters": ["channel_key"]},
   "trusted_issuers": {"membership": [], "public_key": []}
 }

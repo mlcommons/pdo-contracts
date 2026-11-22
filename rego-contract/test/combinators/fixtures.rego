@@ -1,4 +1,5 @@
-# Fixtures for the graph combinator tests: an IRB-shaped graph of four components.
+# Fixtures for the graph combinator tests: an IRB-shaped graph of four components, whose
+# decision allow_if_all joins with the channel key's.
 
 package fixtures
 
@@ -27,8 +28,18 @@ interfaces := {
 		"policy_data_schema": {},
 	},
 	"ethics_approval_required": {
-		"output": "DataUseConditionCredential",
+		"output": "Decision",
 		"inputs": {"clearance": user("IRBClearanceCredential"), "use": user("IntendedDataUseCredential")},
+		"policy_data_schema": {},
+	},
+	"channel_key": {
+		"output": "Decision",
+		"inputs": {"key": user("publicKeyCredential")},
+		"policy_data_schema": {},
+	},
+	"allow_if_all": {
+		"output": "Decision",
+		"inputs": {"decisions": {"type": "Decision"}},
 		"policy_data_schema": {},
 	},
 }
@@ -37,8 +48,10 @@ presented := {"from": "presented"}
 
 from_node(n, accept) := {"from": "node", "node": n, "accept_presented": accept}
 
+from_nodes(ns) := {"from": "nodes", "nodes": ns}
+
 graph := {
-	"version": 3,
+	"version": 4,
 	"name": "Ethics Approval Required",
 	"nodes": {
 		"project_membership": {
@@ -65,12 +78,18 @@ graph := {
 			"inputs": {"clearance": from_node("irb_clearance", true), "use": presented},
 			"policy_data": {},
 		},
+		"channel_key": {
+			"component": "channel_key",
+			"inputs": {"key": presented},
+			"policy_data": {},
+		},
+		"allow_if_all": {
+			"component": "allow_if_all",
+			"inputs": {"decisions": from_nodes(["ethics_approval_required", "channel_key"])},
+			"policy_data": {},
+		},
 	},
-	"capability": {
-		"operation": "do_download",
-		"requires": ["ethics_approval_required"],
-		"parameters": {"channel_key": {"type": "publicKeyCredential", "role": "User", "claim": "key"}},
-	},
+	"capability": {"operation": "do_download", "decision": "allow_if_all", "parameters": ["channel_key"]},
 	"trusted_issuers": {
 		"AffiliationCredential": [],
 		"EthicsCommitteeAccreditationCredential": [],

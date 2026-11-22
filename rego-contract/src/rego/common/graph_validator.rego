@@ -16,11 +16,9 @@ nodes := policy.nodes
 
 capability := policy.capability
 
-# the capability's list of nodes and its parameters, read only when they have their shape:
-# regorus fails a builtin or an iteration given a value of the wrong kind
-required_list := capability.requires if is_array(capability.requires)
-
-parameters := capability.parameters if is_object(capability.parameters)
+# the capability's parameters, read only when they have their shape: regorus fails a builtin
+# or an iteration given a value of the wrong kind
+parameters := capability.parameters if is_array(capability.parameters)
 
 interfaces := input.interfaces
 
@@ -65,55 +63,52 @@ names contains type if {
 	type := spec.type
 }
 
-# a parameter of the capability is a key of the request and of the operation; its role,
-# type and claim are keys of the presented credentials
-names contains name if some name, _ in parameters
+# a parameter of the capability is a key of the request, of a decision and of the operation
+names contains name if some name in parameters
 
-names contains role if {
-	some spec in parameters
-	role := spec.role
+# ---- interfaces: a component takes credentials and decisions, and outputs a credential or
+# a decision
+
+decision := "Decision"
+
+# a credential type: no IO kind is one
+credential_type(t) if {
+	text(t)
+	not t in {decision, "Capability"}
 }
-
-names contains type if {
-	some spec in parameters
-	type := spec.type
-}
-
-names contains claim if {
-	some spec in parameters
-	claim := spec.claim
-}
-
-# ---- interfaces
 
 valid_input(spec) if {
 	object.keys(spec) == {"type", "role"}
-	text(spec.type)
+	credential_type(spec.type)
 	text(spec.role)
 }
 
 # an input whose credentials the component checks against a key it supplies (key_checks)
 valid_input(spec) if {
 	object.keys(spec) == {"type", "role", "supplied_key"}
-	text(spec.type)
+	credential_type(spec.type)
 	text(spec.role)
 	spec.supplied_key == true
 }
+
+# an input of the decisions of other nodes
+valid_input(spec) if spec == {"type": decision}
+
+takes_decisions(spec) if spec.type == decision
 
 problems contains sprintf("component %v: an interface has exactly output, inputs and policy_data_schema", [c]) if {
 	some c, iface in interfaces
 	object.keys(iface) != {"output", "inputs", "policy_data_schema"}
 }
 
-problems contains sprintf("component %v: output must be a credential type", [c]) if {
-	some c, iface in interfaces
-	not text(iface.output)
-}
+valid_output(t) if credential_type(t)
 
-# the graph's capability issues the capability, from what the nodes it requires produce
-problems contains sprintf("component %v: no component outputs a Capability", [c]) if {
+valid_output(t) if t == decision
+
+# the graph's capability makes the capability, from a decision
+problems contains sprintf("component %v: output must be a credential type or Decision", [c]) if {
 	some c, iface in interfaces
-	iface.output == "Capability"
+	not valid_output(iface.output)
 }
 
 problems contains sprintf("component %v: policy_data_schema must be an object", [c]) if {
@@ -121,16 +116,10 @@ problems contains sprintf("component %v: policy_data_schema must be an object", 
 	not is_object(iface.policy_data_schema)
 }
 
-problems contains sprintf("component %v input %v: an input is {type, role}, or {type, role, supplied_key: true}", [c, name]) if {
+problems contains sprintf("component %v input %v: an input is {type, role}, {type, role, supplied_key: true} or {type: Decision}", [c, name]) if {
 	some c, iface in interfaces
 	some name, spec in iface.inputs
 	not valid_input(spec)
-}
-
-problems contains sprintf("component %v input %v: no input takes a Capability", [c, name]) if {
-	some c, iface in interfaces
-	some name, spec in iface.inputs
-	spec.type == "Capability"
 }
 
 used contains component if {
@@ -149,7 +138,7 @@ problems contains "the graph has exactly version, name, nodes, capability and tr
 	object.keys(policy) != {"version", "name", "nodes", "capability", "trusted_issuers"}
 }
 
-problems contains "version must be 3" if policy.version != 3
+problems contains "version must be 4" if policy.version != 4
 
 problems contains "name must be a non-empty string" if not text(policy.name)
 
@@ -174,50 +163,37 @@ problems contains sprintf("node %v binds %v, component %v has %v", [n, sort(obje
 	object.keys(node.inputs) != object.keys(iface.inputs)
 }
 
-# ---- the capability: the operation the graph issues, the nodes that must all hold, and
-# for each parameter of the operation the presented credential whose claim it is
+# ---- the capability: the operation the graph issues, the node whose decision it makes into
+# the capability, and the parameters of the operation, which that decision admits
 
 capability_shaped if {
 	is_object(capability)
-	object.keys(capability) == {"operation", "requires", "parameters"}
+	object.keys(capability) == {"operation", "decision", "parameters"}
 }
 
-problems contains "the capability has exactly operation, requires and parameters" if not capability_shaped
+problems contains "the capability has exactly operation, decision and parameters" if not capability_shaped
 
 problems contains "the capability's operation must be a non-empty string" if not text(capability.operation)
 
-nonempty_list(x) if {
-	is_array(x)
-	count(x) > 0
+outputs_decision(n) if interfaces[nodes[n].component].output == decision
+
+problems contains "the capability's decision must be a node that outputs a Decision" if {
+	not outputs_decision(capability.decision)
 }
 
-problems contains "the capability requires a list of at least one node" if not nonempty_list(capability.requires)
+problems contains "the capability's parameters must be a list of names" if not is_array(capability.parameters)
 
-problems contains sprintf("the capability requires %v, which is not a node", [n]) if {
-	some n in required_list
-	not nodes[n]
+problems contains "the capability names each parameter once" if {
+	count({p | some p in parameters}) != count(parameters)
 }
 
-problems contains "the capability requires each node once" if {
-	count({n | some n in required_list}) != count(required_list)
-}
+# a decision's subject is whom the capability is about, not a parameter of the operation
+problems contains "subject is not a parameter of the capability" if "subject" in parameters
 
-valid_parameter(spec) if {
-	is_object(spec)
-	object.keys(spec) == {"type", "role", "claim"}
-	text(spec.type)
-	text(spec.role)
-	text(spec.claim)
-}
+# ---- sources: a credential input reads presented credentials or one node's output; a
+# decision input reads the decisions of one or more nodes
 
-problems contains "the capability's parameters must be an object" if not is_object(capability.parameters)
-
-problems contains sprintf("capability parameter %v: a parameter is {type, role, claim}", [p]) if {
-	some p, spec in parameters
-	not valid_parameter(spec)
-}
-
-# ---- sources
+input_spec(n, name) := interfaces[nodes[n].component].inputs[name]
 
 valid_source(s) if s == presented
 
@@ -229,17 +205,54 @@ valid_source(s) if {
 	is_boolean(s.accept_presented)
 }
 
+valid_decisions_source(s) if {
+	is_object(s)
+	object.keys(s) == {"from", "nodes"}
+	s.from == "nodes"
+	is_array(s.nodes)
+	count(s.nodes) > 0
+	count({n | some n in s.nodes}) == count(s.nodes)
+	every n in s.nodes {
+		text(n)
+	}
+}
+
 problems contains sprintf("node %v input %v: a source is {from: presented} or {from: node, node, accept_presented}", [n, name]) if {
 	some n, node in nodes
 	some name, s in node.inputs
+	not takes_decisions(input_spec(n, name))
 	not valid_source(s)
 }
 
-problems contains sprintf("node %v input %v reads unknown node %v", [n, name, s.node]) if {
+problems contains sprintf("node %v input %v: a source of decisions is {from: nodes, nodes}, one or more nodes, each once", [n, name]) if {
 	some n, node in nodes
 	some name, s in node.inputs
-	s.from == "node"
-	not nodes[s.node]
+	takes_decisions(input_spec(n, name))
+	not valid_decisions_source(s)
+}
+
+# the nodes a source reads
+read(s) := {s.node} if s.from == "node"
+
+read(s) := ns if {
+	s.from == "nodes"
+	ns := {m | some m in s.nodes}
+}
+
+problems contains sprintf("node %v input %v reads unknown node %v", [n, name, m]) if {
+	some n, node in nodes
+	some name, s in node.inputs
+	some m in read(s)
+	not nodes[m]
+}
+
+problems contains sprintf("node %v input %v takes decisions, node %v outputs %v", [n, name, m, got]) if {
+	some n, node in nodes
+	some name, s in node.inputs
+	takes_decisions(input_spec(n, name))
+	some m in read(s)
+	got := interfaces[nodes[m].component].output
+	got != decision
 }
 
 problems contains sprintf("node %v input %v wants %v, node %v outputs %v", [n, name, want, s.node, got]) if {
@@ -258,21 +271,18 @@ problems contains sprintf("node %v input %v: an input the component checks again
 	raw != presented
 }
 
-# ---- shape: no cycle, every node leads to a node the capability requires
+# ---- shape: no cycle, every node leads to the capability's decision
 
-deps[n] := ds if {
-	some n, node in nodes
-	ds := {s.node | some _, s in node.inputs; s.from == "node"}
-}
+node_reads(node) := {m | some s in node.inputs; some m in read(s)}
+
+deps[n] := node_reads(node) if some n, node in nodes
 
 problems contains sprintf("node %v is in a cycle", [n]) if {
 	some n, ds in deps
 	n in graph.reachable(deps, ds)
 }
 
-required := {n | some n in required_list}
-
-leads_to_capability := graph.reachable(deps, required)
+leads_to_capability := graph.reachable(deps, {capability.decision})
 
 problems contains sprintf("node %v does not lead to the capability", [n]) if {
 	some n, _ in nodes
@@ -292,12 +302,6 @@ registry_types contains type if {
 	takes_presented(raw)
 	spec := interfaces[node.component].inputs[name]
 	not spec.supplied_key
-	type := spec.type
-}
-
-# the credential a parameter is read from is presented, and verified against the registry
-registry_types contains type if {
-	some spec in parameters
 	type := spec.type
 }
 

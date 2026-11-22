@@ -11,7 +11,7 @@ planned(g, interfaces, presented) := p if {
 
 plan_of(presented) := planned(fixtures.graph, fixtures.interfaces, presented)
 
-full_order := ["institutional_irb_approval", "project_membership", "irb_clearance", "ethics_approval_required"]
+full_order := ["channel_key", "institutional_irb_approval", "project_membership", "irb_clearance", "ethics_approval_required", "allow_if_all"]
 
 clearance(issuer, trusted) := data.fixtures.view("IRBClearanceCredential", 7, issuer, trusted)
 
@@ -27,12 +27,13 @@ test_the_full_chain_runs_every_node if {
 	p.missing == []
 	p.bindings.irb_clearance.membership == {"from": "node", "node": "project_membership"}
 	p.bindings.irb_clearance.affiliation == {"from": "presented", "indices": [4]}
-	p.parameters.channel_key == [6]
+	p.bindings.channel_key.key == {"from": "presented", "indices": [6]}
+	p.bindings.allow_if_all.decisions == data.fixtures.from_nodes(["ethics_approval_required", "channel_key"])
 }
 
 test_a_trusted_shortcut_skips_the_nodes_above_it if {
 	p := plan_of({"User": shortcut})
-	p.order == ["ethics_approval_required"]
+	p.order == ["channel_key", "ethics_approval_required", "allow_if_all"]
 	p.bindings.ethics_approval_required.clearance == {"from": "presented", "indices": [7]}
 	p.missing == []
 }
@@ -48,27 +49,27 @@ test_the_graph_list_narrows_the_issuers if {
 	g := data.fixtures.set2(fixtures.graph, "trusted_issuers", "IRBClearanceCredential", ["did:example:office"])
 	elsewhere := [shortcut[0], shortcut[1], clearance("did:example:other", true)]
 	planned(g, fixtures.interfaces, {"User": elsewhere}).order == full_order
-	planned(g, fixtures.interfaces, {"User": shortcut}).order == ["ethics_approval_required"]
+	planned(g, fixtures.interfaces, {"User": shortcut}).order == ["channel_key", "ethics_approval_required", "allow_if_all"]
 }
+
+no_key := [{"node": "channel_key", "input": "key", "type": "publicKeyCredential", "role": "User"}]
 
 test_a_missing_key_is_named if {
 	without_key := [c | some c in fixtures.chain; c.type != "publicKeyCredential"]
-	p := plan_of({"User": without_key})
-	p.missing == [{"parameter": "channel_key", "type": "publicKeyCredential", "role": "User"}]
-	p.parameters.channel_key == []
+	plan_of({"User": without_key}).missing == no_key
 }
 
-test_a_parameter_takes_only_trusted_credentials if {
+test_an_input_takes_only_trusted_credentials if {
 	untrusted := [c | some c in fixtures.chain; c.type != "publicKeyCredential"]
 	key := data.fixtures.view("publicKeyCredential", 6, "did:example:platform", false)
-	plan_of({"User": array.concat(untrusted, [key])}).missing == [{"parameter": "channel_key", "type": "publicKeyCredential", "role": "User"}]
+	plan_of({"User": array.concat(untrusted, [key])}).missing == no_key
 	g := data.fixtures.set2(fixtures.graph, "trusted_issuers", "publicKeyCredential", ["did:example:elsewhere"])
-	planned(g, fixtures.interfaces, {"User": fixtures.chain}).parameters.channel_key == []
+	planned(g, fixtures.interfaces, {"User": fixtures.chain}).missing == no_key
 }
 
-test_a_parameter_takes_every_candidate if {
+test_an_input_takes_every_candidate if {
 	second := data.fixtures.view("publicKeyCredential", 7, "did:example:platform", true)
-	plan_of({"User": array.concat(fixtures.chain, [second])}).parameters.channel_key == [6, 7]
+	plan_of({"User": array.concat(fixtures.chain, [second])}).bindings.channel_key.key == {"from": "presented", "indices": [6, 7]}
 }
 
 test_only_the_inputs_role_is_read if {
@@ -86,16 +87,18 @@ test_a_supplied_key_input_takes_untrusted_credentials if {
 	p.missing == []
 }
 
-test_every_required_node_runs if {
+test_every_decision_runs if {
 	interfaces := object.union(fixtures.interfaces, {"geo": {
-		"output": "DataUseConditionCredential",
+		"output": "Decision",
 		"inputs": {"location": {"type": "LocationCredential", "role": "User"}},
 		"policy_data_schema": {},
 	}})
 	with_geo := data.fixtures.set2(fixtures.graph, "nodes", "geo", {"component": "geo", "inputs": {"location": fixtures.presented}, "policy_data": {}})
-	both := data.fixtures.set2(with_geo, "capability", "requires", ["ethics_approval_required", "geo"])
-	g := data.fixtures.set2(both, "trusted_issuers", "LocationCredential", [])
+	three := data.fixtures.from_nodes(["ethics_approval_required", "geo", "channel_key"])
+	all := data.fixtures.set4(with_geo, "nodes", "allow_if_all", "inputs", "decisions", three)
+	g := data.fixtures.set2(all, "trusted_issuers", "LocationCredential", [])
 	p := planned(g, interfaces, {"User": shortcut})
-	p.order == ["ethics_approval_required", "geo"]
+	p.order == ["channel_key", "ethics_approval_required", "geo", "allow_if_all"]
+	p.bindings.allow_if_all.decisions == three
 	p.missing == [{"node": "geo", "input": "location", "type": "LocationCredential", "role": "User"}]
 }

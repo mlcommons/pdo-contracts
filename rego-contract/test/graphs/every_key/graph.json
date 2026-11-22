@@ -1,0 +1,23 @@
+{
+  "version": 4,
+  "name": "Membership download, any presented key",
+  "nodes": {
+    "member": {
+      "component": "member",
+      "inputs": {"membership": {"from": "presented"}},
+      "policy_data": {"allowedInstitutions": ["Hyperledger", "Intel"]}
+    },
+    "keys": {
+      "component": "keys",
+      "inputs": {"key": {"from": "presented"}},
+      "policy_data": {}
+    },
+    "allow_if_all": {
+      "component": "allow_if_all",
+      "inputs": {"decisions": {"from": "nodes", "nodes": ["member", "keys"]}},
+      "policy_data": {}
+    }
+  },
+  "capability": {"operation": "do_download", "decision": "allow_if_all", "parameters": ["channel_key"]},
+  "trusted_issuers": {"membership": [], "public_key": []}
+}

@@ -27,8 +27,8 @@
 // table); the methods that hold and run the policy are declared here.
 
 // The top level of a policy graph; the graph validator combinator checks the rest.
-//   { "version": 3, "name", "nodes": { <node>: { component, inputs, policy_data } },
-//     "capability": { operation, requires, parameters },
+//   { "version": 4, "name", "nodes": { <node>: { component, inputs, policy_data } },
+//     "capability": { operation, decision, parameters },
 //     "trusted_issuers": { <credential type>: [ <DID>, ... ] } }
 #define REGO_POLICY_GRAPH_SCHEMA                \
     "{"                                         \
@@ -101,8 +101,8 @@ namespace rego_policy_agent
     bool set_policy_data(const Message& msg, const Environment& env, Response& rsp);
 
     // plan and run the policy over the presentations, verify every credential the
-    // components and the capability's parameters were given, and -- if the capability
-    // holds -- sign its operation as a policy_decision credential
+    // components were given, and -- if the capability's decision allows -- sign its
+    // operation as a policy_decision credential
     bool issue_policy_credential(const Message& msg, const Environment& env, Response& rsp);
 
 }; // rego_policy_agent

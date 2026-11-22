@@ -1,18 +1,16 @@
 # REGO_GRAPH_PLANNER: the trusted planner issue_policy_credential runs over a validated policy
 # graph and the presented credentials, before any component. It decides which source each
-# input takes, which nodes run and in which order, which presented credentials each parameter
-# of the capability may be read from, and which presented inputs have nothing to take. The
-# contract embeds this source.
+# input takes, which nodes run and in which order, and which presented inputs have nothing to
+# take. The contract embeds this source.
 #   input : { "graph": <policy graph>, "interfaces": { <component id>: <interface> },
 #             "presented": { <role>: [ <credential view>, ... ] } }
 #   output (data.plan.result):
 #           { "order": [ <node>, ... ],               # the active nodes, producers first
 #             "bindings": { <node>: { <input>: <entry> } },
-#             "parameters": { <parameter>: [ <index>, ... ] },
-#             "missing": [ { "node", "input", "type", "role" }
-#                          or { "parameter", "type", "role" }, ... ] }
-#   An entry is { "from": "presented", "indices": [ <index>, ... ] } or
-#   { "from": "node", "node": <node> }.
+#             "missing": [ { "node", "input", "type", "role" }, ... ] }
+#   An entry is { "from": "presented", "indices": [ <index>, ... ] },
+#   { "from": "node", "node": <node> }, or, for an input of decisions,
+#   { "from": "nodes", "nodes": [ <node>, ... ] }.
 #
 # Comprehensions stay in rule bodies or behind functions, and none is nested in another:
 # regorus refuses both forms.
@@ -44,7 +42,7 @@ usable(s, c) if {
 	issuer_listed(s.type, c)
 }
 
-# the presented credentials s, an input's spec or a parameter, may take
+# the presented credentials an input of spec s may take
 offered(s) := [c.index |
 	some c in input.presented[s.role]
 	c.type == s.type
@@ -65,17 +63,28 @@ takes_presented(n, name, s) if {
 
 entry(n, name, s) := {"from": "presented", "indices": candidates(n, name)} if takes_presented(n, name, s)
 
-entry(n, name, s) := {"from": "node", "node": s.node} if not takes_presented(n, name, s)
-
-# node -> the nodes it reads, over the entries that read a node
-deps[n] := ds if {
-	some n, node in nodes
-	ds := {e.node | some name, s in node.inputs; e := entry(n, name, s); e.from == "node"}
+entry(n, name, s) := {"from": "node", "node": s.node} if {
+	s.from == "node"
+	not takes_presented(n, name, s)
 }
 
-required := {n | some n in capability.requires}
+entry(_, _, s) := s if s.from == "nodes"
 
-active := graph.reachable(deps, required)
+# the nodes an entry reads
+read(e) := {e.node} if e.from == "node"
+
+read(e) := ns if {
+	e.from == "nodes"
+	ns := {m | some m in e.nodes}
+}
+
+# node -> the nodes it reads, over its entries
+deps[n] := ds if {
+	some n, node in nodes
+	ds := {m | some name, s in node.inputs; some m in read(entry(n, name, s))}
+}
+
+active := graph.reachable(deps, {capability.decision})
 
 # a producer's closure is a strict subset of its consumer's, so ordering by closure size
 # runs producers first without recursion
@@ -88,8 +97,6 @@ bindings[n] := slots if {
 	slots := {name: entry(n, name, s) | some name, s in nodes[n].inputs}
 }
 
-parameters[p] := offered(s) if some p, s in capability.parameters
-
 missing contains {"node": n, "input": name, "type": s.type, "role": s.role} if {
 	some n in active
 	some name, raw in nodes[n].inputs
@@ -98,14 +105,8 @@ missing contains {"node": n, "input": name, "type": s.type, "role": s.role} if {
 	s := spec(n, name)
 }
 
-missing contains {"parameter": p, "type": s.type, "role": s.role} if {
-	some p, s in capability.parameters
-	count(offered(s)) == 0
-}
-
 result := {
 	"order": order,
 	"bindings": bindings,
-	"parameters": parameters,
 	"missing": [m | some m in missing],
 }

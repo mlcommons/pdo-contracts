@@ -1,0 +1,13 @@
+{
+  "version": 4,
+  "name": "Membership download, no key",
+  "nodes": {
+    "member": {
+      "component": "member",
+      "inputs": {"membership": {"from": "presented"}},
+      "policy_data": {"allowedInstitutions": ["Hyperledger", "Intel"]}
+    }
+  },
+  "capability": {"operation": "do_download", "decision": "member", "parameters": ["channel_key"]},
+  "trusted_issuers": {"membership": []}
+}

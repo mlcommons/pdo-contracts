@@ -18,8 +18,9 @@ asset_user = "user3"
 guardian_url = GUARDIAN_URL
 script_dir = os.path.dirname(os.path.abspath(__file__))
 # the policy: a graph whose member component checks a "membership" credential against
-# its node's policy data, and whose capability reads the key the request names from the
-# applicant's "public_key" credential
+# its node's policy data, whose channel_key component checks that the applicant's
+# "public_key" credential carries the key the request names, and whose allow_if_all
+# joins the two decisions into the one the capability makes into do_download
 graph_dir = os.path.join(script_dir, os.path.pardir, "graphs", "download")
 graph_path = os.path.join(graph_dir, "graph.json")
 components_path = os.path.join(graph_dir, "components")

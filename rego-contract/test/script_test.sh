@@ -17,13 +17,14 @@
 # -----------------------------------------------------------------
 # End-to-end CLI test for the rego_policy_agent + rego_token flow.
 #
-# It exercises a policy graph of one component (graphs/download) end to end:
+# It exercises a policy graph of three components (graphs/download) end to end:
 #   - member is an attribute gate: it takes a "membership" credential whose
 #     institution is on the data owner's allow list (the node's policy data),
-#     and outputs a "membership_grant";
-#   - the graph's capability requires member and reads its channel_key from the
-#     "public_key" credential, about the same applicant, carrying the key the
-#     request names.
+#     and decides about its applicant;
+#   - channel_key decides that the applicant's "public_key" credential carries the
+#     key the request names, and admits that key;
+#   - allow_if_all joins the two decisions, and the graph's capability makes its
+#     decision into do_download with that channel_key.
 # The rego_policy_agent runs them and signs a "policy_decision" credential whose
 # claims are the capability's operation; the rego_token turns that credential into
 # a guardian capability that returns the encrypted data.

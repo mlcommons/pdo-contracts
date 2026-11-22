@@ -13,7 +13,7 @@ A `rego_policy_agent` is an asset's policy. It issues `policy_decision` credenti
 naming one guardian operation, `{name, parameters}`, which the asset's `rego_token`
 turns into a capability.
 
-Its policy -- a graph of Rego components that pass credentials to each other -- is
+Its policy -- a graph of Rego components that pass credentials and decisions to each other -- is
 set once, by `set_rego_policy`, and never changes, so accepting a policy agent means
 accepting one auditable policy, which anyone can read with `get_rego_policy`. Its
 trusted issuers (`register_trusted_issuer`, `unregister_trusted_issuer`,
@@ -24,9 +24,10 @@ allowed.
 
 ## Policies
 
-Each component reads credentials and outputs credentials, and the graph's capability
-names the operation, the nodes that must all hold and the credential each of its
-parameters is read from. A trusted validator checks the graph when it is set, and a trusted planner
+Each component reads credentials and decisions, and outputs credentials or one decision
+(`{allow, parameters}`). The graph's capability makes one node's decision into the
+operation, with the parameters the decision admits, about its one subject. A trusted
+validator checks the graph when it is set, and a trusted planner
 decides per request which components run and whether a presented credential stands
 in for a component's output. `get_requirements` lists the bundles of credentials that
 satisfy the policy. [docs/policy_graph.md](docs/policy_graph.md) is the spec, with the
